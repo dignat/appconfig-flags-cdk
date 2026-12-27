@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# CDK output
+cdk.out/
+cdk.context.json
+
+# Compiled TypeScript (keep the Lambda .mjs source)
+*.js
+*.d.ts
+!lambda/**/*.mjs
+
+# Local files created by the README commands
+flags-out.json
+flags-on.json
+version-out.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets
+.env

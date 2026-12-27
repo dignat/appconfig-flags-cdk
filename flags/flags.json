@@ -1,0 +1,26 @@
+{
+  "version": "1",
+  "flags": {
+    "new-checkout-flow": {
+      "name": "new-checkout-flow",
+      "description": "Enables the redesigned checkout flow",
+      "attributes": {
+        "maxItems": {
+          "description": "Maximum number of items allowed in the new checkout",
+          "constraints": { "type": "number", "required": true, "minimum": 1, "maximum": 100 }
+        },
+        "bannerText": {
+          "description": "Banner shown at the top of the new checkout",
+          "constraints": { "type": "string", "required": false, "maximum": 80 }
+        }
+      }
+    }
+  },
+  "values": {
+    "new-checkout-flow": {
+      "enabled": false,
+      "maxItems": 25,
+      "bannerText": "Try our new checkout"
+    }
+  }
+}
