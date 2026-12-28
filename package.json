@@ -4,19 +4,24 @@
   "private": true,
   "scripts": {
     "build": "tsc",
+    "test": "vitest run",
     "synth": "cdk synth",
     "diff": "cdk diff",
-    "deploy": "cdk deploy",
-    "destroy": "cdk destroy"
+    "deploy": "cdk deploy --all",
+    "destroy": "cdk destroy --all"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.279.0",
     "constructs": "^10.8.1"
   },
   "devDependencies": {
+    "@aws-sdk/client-appconfig": "^3.1197.0",
+    "@types/aws-lambda": "^8.10.166",
     "@types/node": "^22.20.8",
     "aws-cdk": "^2.1152.0",
+    "esbuild": "^0.28.2",
     "ts-node": "^10.9.2",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

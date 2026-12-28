@@ -1,107 +1,90 @@
-import * as cdk from 'aws-cdk-lib';
+import { CfnOutput, Duration } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import * as appconfig from 'aws-cdk-lib/aws-appconfig';
-import * as lambda from 'aws-cdk-lib/aws-lambda';
-import * as iam from 'aws-cdk-lib/aws-iam';
-import * as cr from 'aws-cdk-lib/custom-resources';
-import * as logs from 'aws-cdk-lib/aws-logs';
-import * as path from 'node:path';
+import {
+  Application,
+  ConfigurationContent,
+  ConfigurationType,
+  DeletionProtectionCheck,
+  DeploymentStrategy,
+  Environment,
+  HostedConfiguration,
+  RolloutStrategy,
+} from 'aws-cdk-lib/aws-appconfig';
 
+// AppConfig stack: application, environment, deployment strategy and profile.
+// Created on the first deploy; later deploys find no changes and leave it untouched.
+// The flags themselves are added by the after-deploy stack in lib/flags-sync.ts.
+
+// Feature flags document with no flags. The profile is created with this content and it never changes,
+// so CloudFormation never replaces the live flags.
+const EMPTY_FLAGS = { version: '1', flags: {}, values: {} };
+
+// AppConfig application: the top-level container for the environment and the flags profile
 const createApplication = (scope: Construct) =>
-  new appconfig.Application(scope, 'Application', {
+  new Application(scope, 'Application', {
     applicationName: 'checkout-service',
     description: 'Feature flags for the checkout service',
   });
 
-const createEnvironment = (scope: Construct, application: appconfig.Application) =>
-  new appconfig.Environment(scope, 'DevEnvironment', {
+// Environment the flags are deployed to; clients read the flags from here
+const createEnvironment = (scope: Construct, application: Application) =>
+  new Environment(scope, 'DevEnvironment', {
     application,
     environmentName: 'dev',
     description: 'Development environment',
   });
 
+// How a deployment rolls out: 50% of targets per step over 2 minutes,
+// then 2 minutes of bake time during which AppConfig can roll back
 const createDeploymentStrategy = (scope: Construct) =>
-  new appconfig.DeploymentStrategy(scope, 'LinearStrategy', {
+  new DeploymentStrategy(scope, 'LinearStrategy', {
     deploymentStrategyName: 'linear-50-percent-2min',
     description: 'Roll out 50% of targets per step over 2 minutes, then bake 2 minutes',
-    rolloutStrategy: appconfig.RolloutStrategy.linear({
+    rolloutStrategy: RolloutStrategy.linear({
       growthFactor: 50,
-      deploymentDuration: cdk.Duration.minutes(2),
-      finalBakeTime: cdk.Duration.minutes(2),
+      deploymentDuration: Duration.minutes(2),
+      finalBakeTime: Duration.minutes(2),
     }),
   });
 
+// Feature flags configuration profile plus its first hosted version (the empty document).
+// No deployTo, so CDK does not deploy it; the after-deploy stack deploys once it has added flags.
 const createFlagsConfiguration = (
   scope: Construct,
-  application: appconfig.Application,
-  strategy: appconfig.DeploymentStrategy,
+  application: Application,
+  strategy: DeploymentStrategy,
 ) =>
-  new appconfig.HostedConfiguration(scope, 'FlagsConfiguration', {
+  new HostedConfiguration(scope, 'FlagsConfiguration', {
     application,
     deploymentStrategy: strategy,
     name: 'checkout-flags',
     description: 'Feature flags for checkout',
-    type: appconfig.ConfigurationType.FEATURE_FLAGS,
-    content: appconfig.ConfigurationContent.fromFile(path.join(__dirname, '..', 'flags', 'flags.json')),
-    deletionProtectionCheck: appconfig.DeletionProtectionCheck.BYPASS,
+    // FEATURE_FLAGS makes AppConfig validate the content against the feature flags schema
+    type: ConfigurationType.FEATURE_FLAGS,
+    // Fixed empty document: the profile never changes after the first deploy.
+    // The init Lambda adds the flags from flags.json, so manual value changes survive.
+    content: ConfigurationContent.fromInlineJson(JSON.stringify(EMPTY_FLAGS)),
+    // Lets the stack delete the profile even if it was used recently
+    deletionProtectionCheck: DeletionProtectionCheck.BYPASS,
   });
 
-const createInitFunction = (
-  scope: Construct,
-  application: appconfig.Application,
-  strategy: appconfig.DeploymentStrategy,
-) => {
-  const stack = cdk.Stack.of(scope);
-  const fn = new lambda.Function(scope, 'InitDeploymentFunction', {
-    runtime: lambda.Runtime.NODEJS_22_X,
-    handler: 'index.handler',
-    code: lambda.Code.fromAsset(path.join(__dirname, '..', 'lambda', 'init-flags')),
-    timeout: cdk.Duration.minutes(1),
-    logGroup: new logs.LogGroup(scope, 'InitDeploymentLogs', { retention: logs.RetentionDays.ONE_WEEK }),
-  });
-  const base = `arn:${stack.partition}:appconfig:${stack.region}:${stack.account}`;
-  const appArn = `${base}:application/${application.applicationId}`;
-  fn.addToRolePolicy(new iam.PolicyStatement({
-    actions: ['appconfig:ListHostedConfigurationVersions', 'appconfig:StartDeployment'],
-    resources: [appArn, `${appArn}/*`, `${base}:deploymentstrategy/${strategy.deploymentStrategyId}`],
-  }));
-  return fn;
-};
-
-const createDeploymentTrigger = (
-  scope: Construct,
-  fn: lambda.Function,
-  parts: {
-    application: appconfig.Application;
-    environment: appconfig.Environment;
-    strategy: appconfig.DeploymentStrategy;
-    flags: appconfig.HostedConfiguration;
-  },
-) => {
-  const provider = new cr.Provider(scope, 'InitDeploymentProvider', { onEventHandler: fn });
-  const trigger = new cdk.CustomResource(scope, 'InitialDeployment', {
-    serviceToken: provider.serviceToken,
-    properties: {
-      ApplicationId: parts.application.applicationId,
-      EnvironmentId: parts.environment.environmentId,
-      ConfigurationProfileId: parts.flags.configurationProfileId,
-      DeploymentStrategyId: parts.strategy.deploymentStrategyId,
-    },
-  });
-  trigger.node.addDependency(parts.environment, parts.strategy, parts.flags);
-  return trigger;
-};
-
+// Build the AppConfig stack and return its resources for the other stacks
 export const createAppConfigResources = (scope: Construct) => {
+  // 1. AppConfig resources: created once, they don't change on later deploys
   const application = createApplication(scope);
   const environment = createEnvironment(scope, application);
   const strategy = createDeploymentStrategy(scope);
   const flags = createFlagsConfiguration(scope, application, strategy);
-  const fn = createInitFunction(scope, application, strategy);
-  createDeploymentTrigger(scope, fn, { application, environment, strategy, flags });
 
-  new cdk.CfnOutput(scope, 'ApplicationId', { value: application.applicationId });
-  new cdk.CfnOutput(scope, 'EnvironmentId', { value: environment.environmentId });
-  new cdk.CfnOutput(scope, 'ProfileId', { value: flags.configurationProfileId });
-  new cdk.CfnOutput(scope, 'StrategyId', { value: strategy.deploymentStrategyId });
+  // 2. IDs printed after deploy, needed by manual AppConfig CLI calls
+  new CfnOutput(scope, 'ApplicationId', { value: application.applicationId });
+  new CfnOutput(scope, 'EnvironmentId', { value: environment.environmentId });
+  new CfnOutput(scope, 'ProfileId', { value: flags.configurationProfileId });
+  new CfnOutput(scope, 'StrategyId', { value: strategy.deploymentStrategyId });
+
+  // 3. Returned so the other stacks can use them (CDK turns them into cross-stack references)
+  return { application, environment, strategy, flags };
 };
+
+// What the after-deploy stack and the app stack need from the AppConfig stack
+export type FlagResources = ReturnType<typeof createAppConfigResources>;
