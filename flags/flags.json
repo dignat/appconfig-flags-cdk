@@ -11,7 +11,7 @@
         },
         "bannerText": {
           "description": "Banner shown at the top of the new checkout",
-          "constraints": { "type": "string", "required": false, "maximum": 80 }
+          "constraints": { "type": "string", "required": false, "pattern": "^.{0,80}$" }
         }
       }
     }
